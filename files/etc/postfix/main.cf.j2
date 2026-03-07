@@ -1,0 +1,154 @@
+##
+## Netzwerkeinstellungen
+##
+mynetworks = 127.0.0.0/8 [::ffff:127.0.0.0]/104 [::1]/128 {{' '.join(mynetworks)}}
+inet_interfaces = {{' '.join(inet_interfaces)}}
+myhostname = {{myhostname}}
+
+
+##
+## Mail-Queue Einstellungen
+##
+
+maximal_queue_lifetime = {{max_queue_lifetime}}
+bounce_queue_lifetime = {{bounce_queue_lifetime}}
+maximal_backoff_time = {{max_backoff_time}}
+minimal_backoff_time = {{min_backoff_time}}
+queue_run_delay = {{queue_run_delay}}
+
+# Base: https://thomas-leister.de/mailserver-debian-trixie/ and https://ssl-config.mozilla.org/#server=postfix&version=3.4.8&config=intermediate&openssl=1.1.1d&guideline=5.4
+### General
+tls_preempt_cipherlist = no
+tls_ssl_options = NO_COMPRESSION
+tls_medium_cipherlist = ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384
+
+### Outgoing
+smtp_tls_security_level = dane
+smtp_tls_mandatory_protocols = >=TLSv1.2
+smtp_tls_protocols = >=TLSv1.2
+smtp_dns_support_level = dnssec
+smtp_tls_session_cache_database = btree:${data_directory}/smtp_scache
+smtp_tls_ciphers = medium
+smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt
+
+### Incoming
+smtpd_tls_security_level = may
+smtpd_tls_auth_only = yes
+smtpd_tls_ciphers = medium
+smtpd_tls_mandatory_protocols = >=TLSv1.2
+smtpd_tls_protocols = >=TLSv1.2
+smtpd_tls_session_cache_database = btree:${data_directory}/smtpd_scache
+smtpd_tls_cert_file={{ssl_cert_path}}
+smtpd_tls_key_file={{ssl_key_path}}
+
+{#smtpd_sasl_auth_enable = yes#}
+{#smtpd_sasl_type = dovecot#}
+{#smtpd_sasl_path = private/auth#}
+{#smtpd_sasl_security_options = noanonymous,noplaintext#}
+{#broken_sasl_auth_clients = yes#}
+{#smtpd_sasl_tls_security_options = noanonymous#}
+
+# Local mail delivery via Dovecot
+virtual_transport = lmtp:unix:private/dovecot-lmtp
+
+# Spamfilter and DKIM-Signaturen with Rspamd
+{% if rspamd %}
+smtpd_milters = inet:localhost:11332
+non_smtpd_milters = $smtpd_milters
+milter_default_action = accept
+{% endif %}
+
+##
+## Server Restrictions für Clients, Empfänger und Relaying
+## (im Bezug auf S2S-Verbindungen. Mailclient-Verbindungen werden in master.cf im Submission-Bereich konfiguriert)
+##
+
+### Bedingungen, damit Postfix als Relay arbeitet (für Clients)
+smtpd_relay_restrictions =      reject_non_fqdn_recipient
+                                reject_unknown_recipient_domain
+                                permit_mynetworks
+                                reject_unauth_destination
+
+### Bedingungen, damit Postfix ankommende E-Mails als Empfängerserver entgegennimmt (zusätzlich zu relay-Bedingungen)
+### check_recipient_access prüft, ob ein account sendonly ist
+smtpd_recipient_restrictions = check_recipient_access proxy:mysql:/etc/postfix/sql/recipient-access.cf
+
+
+### Bedingungen, die SMTP-Clients erfüllen müssen (sendende Server)
+smtpd_client_restrictions =     permit_mynetworks
+                                check_client_access hash:/etc/postfix/without_ptr
+                                reject_unknown_client_hostname
+
+
+### Wenn fremde Server eine Verbindung herstellen, müssen sie einen gültigen Hostnamen im HELO haben.
+smtpd_helo_required = yes
+smtpd_helo_restrictions =   permit_mynetworks
+                            reject_invalid_helo_hostname
+                            reject_non_fqdn_helo_hostname
+                            reject_unknown_helo_hostname
+
+# Clients blockieren, wenn sie versuchen zu früh zu senden
+smtpd_data_restrictions = reject_unauth_pipelining
+
+
+##
+## Restrictions für MUAs (Mail user agents)
+##
+
+mua_relay_restrictions = reject_non_fqdn_recipient,reject_unknown_recipient_domain,permit_mynetworks,permit_sasl_authenticated,reject
+mua_sender_restrictions = permit_mynetworks,reject_non_fqdn_sender,reject_sender_login_mismatch,permit_sasl_authenticated,reject
+mua_client_restrictions = permit_mynetworks,permit_sasl_authenticated,reject
+
+
+
+proxy_read_maps =       proxy:mysql:/etc/postfix/sql/aliases.cf
+                        proxy:mysql:/etc/postfix/sql/accounts.cf
+                        proxy:mysql:/etc/postfix/sql/domains.cf
+                        proxy:mysql:/etc/postfix/sql/recipient-access.cf
+                        proxy:mysql:/etc/postfix/sql/sender-login-maps.cf
+
+virtual_alias_maps = proxy:mysql:/etc/postfix/sql/aliases.cf
+virtual_mailbox_maps = proxy:mysql:/etc/postfix/sql/accounts.cf
+virtual_mailbox_domains = proxy:mysql:/etc/postfix/sql/domains.cf
+local_recipient_maps = $virtual_mailbox_maps
+
+{####}
+{### Postscreen Filter#}
+{####}
+{##}
+{#### Postscreen Whitelist / Blocklist#}
+{#postscreen_access_list =        permit_mynetworks#}
+{#                                cidr:/etc/postfix/postscreen_access#}
+{#postscreen_blacklist_action = drop#}
+{##}
+{##}
+{## Verbindungen beenden, wenn der fremde Server es zu eilig hat#}
+{#postscreen_greet_action = drop#}
+{##}
+{##}
+# DNS blocklists
+postscreen_dnsbl_threshold = 2
+postscreen_dnsbl_sites = zen.spamhaus.org=127.0.0.[2..11]*2
+postscreen_dnsbl_action = drop
+
+##
+## Sonstiges
+##
+
+### Maximale Größe der gesamten Mailbox (soll von Dovecot festgelegt werden, 0 = unbegrenzt)
+mailbox_size_limit = 0
+
+### Maximale Größe eingehender E-Mails in Bytes
+message_size_limit = {{max_msg_size}}
+
+### Keine System-Benachrichtigung für Benutzer bei neuer E-Mail
+biff = no
+
+### Nutzer müssen immer volle E-Mail Adresse angeben - nicht nur Hostname
+append_dot_mydomain = no
+
+### Trenn-Zeichen für "Address Tagging"
+recipient_delimiter = +
+
+### Keine Rückschlüsse auf benutzte Mailadressen zulassen
+disable_vrfy_command = yes

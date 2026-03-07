@@ -28,7 +28,15 @@ svc_systemd = {
 
 actions = {}
 files = {}
-directories = {}
+directories = {
+    '/etc/postfix/sql': {
+        'owner': 'postfix',
+        'group': 'postfix',
+        'needs': [
+            'pkg_apt:postfix',
+        ],
+    }
+}
 
 for file in ['tls-policy.cf', 'sender-login-maps.cf', 'recipient-access.cf', 'domains.cf', 'aliases.cf', 'accounts.cf']:
     files['/etc/postfix/sql/{}'.format(file)] = {
@@ -43,6 +51,21 @@ for file in ['tls-policy.cf', 'sender-login-maps.cf', 'recipient-access.cf', 'do
         'owner': 'postfix',
         'group': 'postfix',
         'mode': '640',
+        'needs': [
+            'directory:/etc/postfix/sql',
+            'pkg_apt:postfix',
+        ]
+    }
+
+for file in ['main.cf.proto', 'master.cf.proto']:
+    files[f'/etc/postfix/{file}'] = {
+        'source': f'etc/postfix/{file}',
+        'owner': 'postfix',
+        'group': 'postfix',
+        'mode': '640',
+        'needs': [
+            'pkg_apt:postfix',
+        ],
     }
 
 ####
@@ -73,15 +96,10 @@ directories['/etc/postfix/sasl'] = {
     'purge': True,
 }
 
-for file in ['master.cf', 'main.cf.proto', 'master.cf.proto']:
-    files['/etc/postfix/{}'.format(file)] = {
-        'delete': True,
-    }
-
 # Generate Files
 files['/etc/postfix/main.cf'] = {
     'source': 'etc/postfix/main.cf',
-    'content_type': 'mako',
+    'content_type': 'jinja2',
     'context': {
         'mynetworks': config.get('mynetworks'),
         'inet_interfaces': config.get('inet_interfaces'),
@@ -99,6 +117,9 @@ files['/etc/postfix/main.cf'] = {
     },
     'triggers': [
         'svc_systemd:postfix:restart',
+    ],
+    'needs': [
+        'pkg_apt:postfix',
     ]
 }
 
@@ -106,24 +127,36 @@ files['/etc/postfix/master.cf'] = {
     'source': 'etc/postfix/master.cf',
     'triggers': [
         'svc_systemd:postfix:restart',
+    ],
+    'needs': [
+        'pkg_apt:postfix',
     ]
 }
 
 files['/etc/postfix/submission_header_cleanup'] = {
     'source': 'etc/postfix/submission_header_cleanup',
+    'needs': [
+        'pkg_apt:postfix',
+    ]
 }
 
 files['/etc/postfix/without_ptr'] = {
     'source': 'etc/postfix/without_ptr',
-    'triggers': {
+    'triggers': [
         'action:postmap_without_ptr',
-    },
+    ],
+    'needs': [
+        'pkg_apt:postfix',
+    ]
 }
 
 files['/etc/postfix/postscreen_access'] = {
     'source': 'etc/postfix/postscreen_access',
     'owner': 'postfix',
     'group': 'postfix',
+    'needs': [
+        'pkg_apt:postfix',
+    ]
 }
 
 actions['postmap_without_ptr'] = {
