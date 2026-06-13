@@ -1,10 +1,11 @@
 # noinspection PyGlobalUndefined
 global node
-# noinspection PyGlobalUndefined
 global repo
 
 config = node.metadata.get('postfix')
 db_config = config.get('database')
+
+files = {}
 
 pkg_apt = {
     'postfix': {
@@ -25,82 +26,98 @@ svc_systemd = {
     },
 }
 
+groups = {
+    config.get('group'): {},
+    config.get('vmail_group'): {}
+}
 
-actions = {}
-files = {}
-directories = {
-    '/etc/postfix/sql': {
-        'owner': 'postfix',
-        'group': 'postfix',
+users = {
+    config.get('user'): {
+        'gid': config.get('group'),
+        'home': config.get('cfg_dir'),
+    },
+    config.get('vmail_user'): {
+        'gid': config.get('vmail_group'),
+        'home': config.get('vmail_dir'),
+        'shell': '/usr/sbin/nologin',
+    },
+}
+
+actions = {
+    'newaliases': {
+        'command': 'newaliases',
         'needs': [
             'pkg_apt:postfix',
         ],
-    }
+    },
+    'postmap_without_ptr': {
+        'command': f'postmap {config.get('cfg_dir')}/without_ptr',
+        'triggered': True,
+        'needs': [
+            'pkg_apt:postfix',
+        ],
+        'triggers': [
+            'svc_systemd:postfix:restart',
+        ],
+    },
 }
 
-for file in ['tls-policy.cf', 'sender-login-maps.cf', 'recipient-access.cf', 'domains.cf', 'aliases.cf', 'accounts.cf']:
-    files['/etc/postfix/sql/{}'.format(file)] = {
-        'source': 'etc/postfix/sql/{}'.format(file),
-        'content_type': 'mako',
+directories = {
+    f'{config.get('cfg_dir')}/sql': {
+        'owner': config.get('user'),
+        'group': config.get('group'),
+        'needs': [
+            'pkg_apt:postfix',
+        ],
+    },
+    # Cleanup
+    f'{config.get('cfg_dir')}/sasl': {
+        'purge': True,
+        'needs': [
+            'pkg_apt:postfix',
+        ],
+    },
+    f'{config.get('vmail_dir')}/mailboxes': {
+        'owner': config.get('vmail_user'),
+        'group': config.get('vmail_group'),
+        'mode': 770,
+    },
+    f'{config.get('vmail_dir')}/sieve/global': {
+        'owner': config.get('vmail_user'),
+        'group': config.get('vmail_group'),
+        'mode': 770,
+    },
+}
+
+for file in ['sender-login-maps.cf', 'recipient-access.cf', 'domains.cf', 'aliases.cf', 'accounts.cf']:
+    files[f'{config.get('cfg_dir')}/sql/{file}'] = {
+        'source': f'etc/postfix/sql/{file}.j2',
+        'content_type': 'jinja2',
         'context': {
             'mysql_user': db_config.get('user'),
             'mysql_password': db_config.get('password'),
-            'mysql_db': db_config.get('db'),
+            'mysql_db': db_config.get('name'),
             'mysql_host': db_config.get('host'),
         },
-        'owner': 'postfix',
-        'group': 'postfix',
+        'owner': config.get('user'),
+        'group': config.get('group'),
         'mode': '640',
         'needs': [
-            'directory:/etc/postfix/sql',
+            f'directory:{config.get('cfg_dir')}/sql',
             'pkg_apt:postfix',
-        ]
-    }
-
-for file in ['main.cf.proto', 'master.cf.proto']:
-    files[f'/etc/postfix/{file}'] = {
-        'source': f'etc/postfix/{file}',
-        'owner': 'postfix',
-        'group': 'postfix',
-        'mode': '640',
-        'needs': [
-            'pkg_apt:postfix',
+        ],
+        'triggers': [
+            'svc_systemd:postfix:restart',
         ],
     }
 
-####
-# Create vmail-User
-####
-actions['add_vmail_user'] = {
-    'command': 'adduser --disabled-login --disabled-password --home /var/vmail vmail',
-    'unless': 'getent passwd vmail  > /dev/null',
-}
-
-directories['/var/vmail'] = {
-    'owner': 'vmail',
-    'group': 'vmail',
-    'mode': '0770',
-    'needs': [
-        'action:add_vmail_user',
-    ],
-}
-
-directories['/var/vmail/mailboxes'] = {
-    'owner': 'vmail',
-    'group': 'vmail',
-    'mode': '0770',
-}
-
-# Clean up
-directories['/etc/postfix/sasl'] = {
-    'purge': True,
-}
 
 # Generate Files
-files['/etc/postfix/main.cf'] = {
-    'source': 'etc/postfix/main.cf',
+files[f'{config.get('cfg_dir')}/main.cf'] = {
+    'source': 'etc/postfix/main.cf.j2',
     'content_type': 'jinja2',
     'context': {
+        'cfg_dir': config.get('cfg_dir'),
         'mynetworks': config.get('mynetworks'),
         'inet_interfaces': config.get('inet_interfaces'),
         'myhostname': config.get('myhostname'),
@@ -110,10 +127,13 @@ files['/etc/postfix/main.cf'] = {
         'max_backoff_time': config.get('max_backoff_time'),
         'min_backoff_time': config.get('min_backoff_time'),
         'queue_run_delay': config.get('queue_run_delay'),
-        'smtpd_tls_cert_file': config.get('ssl_cert'),
-        'smtpd_tls_key_file': config.get('ssl_key'),
+        'smtpd_tls_cert_file': config.get('ssl').get('cert'),
+        'smtpd_tls_key_file': config.get('ssl').get('key'),
         'rspamd': config.get('rspamd_enabled'),
         'max_msg_size': config.get('max_msg_size'),
+        'transport_maps': config.get('transport_maps'),
+        'relay_domains': config.get('relay_domains'),
+        'local_recipient_maps': config.get('local_recipient_maps'),
     },
     'triggers': [
         'svc_systemd:postfix:restart',
@@ -123,7 +143,7 @@ files['/etc/postfix/main.cf'] = {
     ]
 }
 
-files['/etc/postfix/master.cf'] = {
+files[f'{config.get('cfg_dir')}/master.cf'] = {
     'source': 'etc/postfix/master.cf',
     'triggers': [
         'svc_systemd:postfix:restart',
@@ -133,43 +153,21 @@ files['/etc/postfix/master.cf'] = {
     ]
 }
 
-files['/etc/postfix/submission_header_cleanup'] = {
+files[f'{config.get('cfg_dir')}/submission_header_cleanup'] = {
     'source': 'etc/postfix/submission_header_cleanup',
     'needs': [
         'pkg_apt:postfix',
-    ]
-}
-
-files['/etc/postfix/without_ptr'] = {
-    'source': 'etc/postfix/without_ptr',
+    ],
     'triggers': [
-        'action:postmap_without_ptr',
+        'svc_systemd:postfix:restart',
     ],
-    'needs': [
-        'pkg_apt:postfix',
+}
+
+files[f'{config.get('cfg_dir')}/without_ptr'] = {
+    'content': '\n'.join(config.get('without_ptr', [])),
+    'owner': config.get('user'),
+    'group': config.get('group'),
+    'triggers': [
+        'action:postmap_without_ptr'
     ]
-}
-
-files['/etc/postfix/postscreen_access'] = {
-    'source': 'etc/postfix/postscreen_access',
-    'owner': 'postfix',
-    'group': 'postfix',
-    'needs': [
-        'pkg_apt:postfix',
-    ]
-}
-
-actions['postmap_without_ptr'] = {
-    'command': 'postmap /etc/postfix/without_ptr',
-    'triggered': True,
-    'needs': [
-        'pkg_apt:postfix',
-    ],
-}
-
-actions['generate_aliases.db'] = {
-    'command': 'newaliases',
-    'needs': [
-        'pkg_apt:postfix',
-    ],
 }

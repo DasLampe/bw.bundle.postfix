@@ -1,7 +1,7 @@
-user = ${mysql_user}
-password = ${mysql_password}
-hosts = ${mysql_host}
-dbname = ${mysql_db}
+hosts = {{ mysql_host }}
+user = {{ mysql_user }}
+password = {{ mysql_password }}
+dbname = {{ mysql_db }}
 query = SELECT DISTINCT concat(destination_username, '@', destination_domain) AS destinations FROM aliases
                 WHERE (source_username = '%u' OR source_username IS NULL) AND source_domain = '%d'
                 AND enabled = true

@@ -1,0 +1,5 @@
+hosts = {{ mysql_host }}
+user = {{ mysql_user }}
+password = {{ mysql_password }}
+dbname = {{ mysql_db }}
+query = SELECT domain FROM domains WHERE domain='%s';
