@@ -70,6 +70,13 @@ directories = {
             'pkg_apt:postfix',
         ],
     },
+    f'{config.get('cfg_dir')}/ssl': {
+        'owner': config.get('user'),
+        'group': config.get('group'),
+        'needs': [
+            'pkg_apt:postfix',
+        ],
+    },
     # Cleanup
     f'{config.get('cfg_dir')}/sasl': {
         'purge': True,
@@ -111,7 +118,6 @@ for file in ['sender-login-maps.cf', 'recipient-access.cf', 'domains.cf', 'alias
         ],
     }
 
-
 # Generate Files
 files[f'{config.get('cfg_dir')}/main.cf'] = {
     'source': 'etc/postfix/main.cf.j2',
@@ -127,8 +133,8 @@ files[f'{config.get('cfg_dir')}/main.cf'] = {
         'max_backoff_time': config.get('max_backoff_time'),
         'min_backoff_time': config.get('min_backoff_time'),
         'queue_run_delay': config.get('queue_run_delay'),
-        'smtpd_tls_cert_file': config.get('ssl').get('cert'),
-        'smtpd_tls_key_file': config.get('ssl').get('key'),
+        'ssl_cert_path': config.get('ssl').get('cert'),
+        'ssl_key_path': config.get('ssl').get('key'),
         'rspamd': config.get('rspamd_enabled'),
         'max_msg_size': config.get('max_msg_size'),
         'transport_maps': config.get('transport_maps'),
